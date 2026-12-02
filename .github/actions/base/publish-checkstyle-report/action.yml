@@ -40,7 +40,7 @@ runs:
         path: '**/checkstyle-result.xml'
 
     - name: Checkstyle Summary
-      uses: uniport/workflows/.github/actions/base/checkstyle-summary@main
+      uses: uniport/workflows/.github/actions/base/checkstyle-summary@pr-93
 
     - name: Evaluate Checkstyle outcome
       if: ${{ steps.checkstyle_analysis.outcome == 'failure' }}

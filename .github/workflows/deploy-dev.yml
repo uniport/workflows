@@ -48,7 +48,7 @@ jobs:
 
     steps:
       - name: Validate version format
-        uses: uniport/workflows/.github/actions/base/validate-version@main
+        uses: uniport/workflows/.github/actions/base/validate-version@pr-93
         with:
           version: ${{ inputs.version }}
 

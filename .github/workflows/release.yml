@@ -97,19 +97,19 @@ jobs:
       PATCH: ${{ steps.parse.outputs.patch }}
     steps:
       - name: Validate Version Format (Semver)
-        uses: uniport/workflows/.github/actions/validate-version@main
+        uses: uniport/workflows/.github/actions/validate-version@pr-93
         with:
           version: ${{ inputs.version }}
 
       - name: Verify Target Branch Existence
         id: branch_check
-        uses: uniport/workflows/.github/actions/ensure-branch@main
+        uses: uniport/workflows/.github/actions/ensure-branch@pr-93
         with:
           branch: ${{ inputs.target_branch }}
 
       - name: Deconstruct Version into Metadata Components
         id: parse
-        uses: uniport/workflows/.github/actions/parse-version@main
+        uses: uniport/workflows/.github/actions/parse-version@pr-93
         with:
           version: ${{ inputs.version }}
 
@@ -208,7 +208,7 @@ jobs:
     name: Promote Nexus Artifact
     if: ${{ inputs.promote_docker_helm_artifacts || inputs.promote_maven_artifacts || inputs.promote_npm_artifacts }}
     needs: [setup, preflight]
-    uses: uniport/workflows/.github/workflows/move-nexus-artifacts.yml@main
+    uses: uniport/workflows/.github/workflows/move-nexus-artifacts.yml@pr-93
     with:
       version: ${{ inputs.version }}
       move_docker_helm: ${{ inputs.promote_docker_helm_artifacts }}
@@ -221,7 +221,7 @@ jobs:
     name: Create git tag
     if: ${{ inputs.create_tag }}
     needs: [setup, preflight]
-    uses: uniport/workflows/.github/workflows/git-tag.yml@main
+    uses: uniport/workflows/.github/workflows/git-tag.yml@pr-93
     permissions:
       contents: write # create tag
     with:
@@ -233,7 +233,7 @@ jobs:
     name: Update changelog
     if: ${{ inputs.update_changelog }}
     needs: [setup, preflight]
-    uses: uniport/workflows/.github/workflows/changelog-update.yml@main
+    uses: uniport/workflows/.github/workflows/changelog-update.yml@pr-93
     permissions:
       contents: write # update changelog
     with:
@@ -245,7 +245,7 @@ jobs:
     # Logic: Run if requested AND previous mandatory steps (changelog) succeeded or were skipped
     if: ${{ always() && inputs.create_patch_branch && needs.preflight.result == 'success' && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') }}
     needs: [setup, preflight, changelog]
-    uses: uniport/workflows/.github/workflows/git-patch-branch-create.yml@main
+    uses: uniport/workflows/.github/workflows/git-patch-branch-create.yml@pr-93
     permissions:
       contents: write # create branch
     with:
@@ -259,7 +259,7 @@ jobs:
     # Logic: Run if requested AND all previous git-modifying jobs succeeded or were skipped
     if: ${{ always() && inputs.bump_version && needs.preflight.result == 'success' && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') && (needs.git-patch-branch.result == 'success' || needs.git-patch-branch.result == 'skipped') }}
     needs: [setup, preflight, git-patch-branch, changelog]
-    uses: uniport/workflows/.github/workflows/version-bump.yml@main
+    uses: uniport/workflows/.github/workflows/version-bump.yml@pr-93
     permissions:
       contents: write # update version
     with:
@@ -272,7 +272,7 @@ jobs:
     name: Do Jira release
     if: ${{ inputs.jira_release && inputs.jira_release_name_prefix != '' }}
     needs: [setup, preflight]
-    uses: uniport/workflows/.github/workflows/jira-release.yml@main
+    uses: uniport/workflows/.github/workflows/jira-release.yml@pr-93
     with:
       version: ${{ inputs.version }}
       semver: ${{ needs.setup.outputs.SEM_VER }}
@@ -284,7 +284,7 @@ jobs:
     name: Update Archetype
     if: ${{ inputs.update_archetype && inputs.archetype_component_name != '' }}
     needs: [setup, preflight]
-    uses: uniport/workflows/.github/workflows/update-archetype.yml@main
+    uses: uniport/workflows/.github/workflows/update-archetype.yml@pr-93
     with:
       version: ${{ inputs.version }}
       component_name: ${{ inputs.archetype_component_name }}
@@ -310,7 +310,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Send Announcement to Rocket.Chat
-        uses: uniport/workflows/.github/actions/send-rocket-chat-message@main
+        uses: uniport/workflows/.github/actions/send-rocket-chat-message@pr-93
         with:
           webhook_url: ${{ secrets.ROCKETCHAT_WEBHOOK_URL }}
           channel: uniport

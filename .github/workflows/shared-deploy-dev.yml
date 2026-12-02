@@ -56,7 +56,7 @@ jobs:
 
     steps:
       - name: Validate Version Format (Semver)
-        uses: uniport/workflows/.github/actions/base/validate-version@main
+        uses: uniport/workflows/.github/actions/base/validate-version@pr-93
         with:
           version: ${{ inputs.version }}
 

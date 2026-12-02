@@ -103,7 +103,7 @@ jobs:
     steps:
       - name: Parse version string
         id: parse
-        uses: uniport/workflows/.github/actions/parse-version@main
+        uses: uniport/workflows/.github/actions/parse-version@pr-93
         with:
           version: ${{ inputs.version }}
 

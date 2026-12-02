@@ -69,17 +69,17 @@ jobs:
 
       - name: Setup build variables
         id: vars
-        uses: uniport/workflows/.github/actions/base/setup-maven-build-variables@main
+        uses: uniport/workflows/.github/actions/base/setup-maven-build-variables@pr-93
 
       - name: Derive branch slug
         uses: gacts/github-slug@c29c0ddd888a1703a6fc06c55a5f6ddd7beae490 # v1
         id: slug
 
       - name: Disable man-db triggers
-        uses: uniport/workflows/.github/actions/base/disable-man-db-triggers@main
+        uses: uniport/workflows/.github/actions/base/disable-man-db-triggers@pr-93
 
       - name: Setup Java
-        uses: uniport/workflows/.github/actions/base/setup-java@main
+        uses: uniport/workflows/.github/actions/base/setup-java@pr-93
         with:
           architecture: ${{ contains(runner.name, 'macduff') && 'aarch64' || '' }}
           cache-maven: ${{ !contains(runner.name, 'macduff') }}
@@ -91,7 +91,7 @@ jobs:
           security unlock-keychain -p "${{ secrets.MACDUFF_KEYCHAIN_PASSWORD }}"
 
       - name: Setup Helm repositories
-        uses: uniport/workflows/.github/actions/base/add-helm-repositories@main
+        uses: uniport/workflows/.github/actions/base/add-helm-repositories@pr-93
         with:
           username: ${{ env.CI_AUTH_USR }}
           password: ${{ env.CI_AUTH_PSW }}
@@ -106,7 +106,7 @@ jobs:
 
       - name: Setup NPM Access (read-only)
         if: ${{ inputs.needs_npm_access }}
-        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@main
+        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@pr-93
         with:
           token: ${{ secrets.NEXUS_NPM_TOKEN_READ_ONLY }}
           repository: inventage-portal-npm-group
@@ -114,14 +114,14 @@ jobs:
 
       - name: Setup NPM Access (staging)
         if: ${{ inputs.needs_npm_access }}
-        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@main
+        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@pr-93
         with:
           token: ${{ secrets.NEXUS_NPM_TOKEN_WRITE }}
           repository: inventage-portal-npm-staging
           auth-file: ${{ inputs.npmrc_path }}
 
       - name: Set Maven project version
-        uses: uniport/workflows/.github/actions/base/set-maven-project-version@main
+        uses: uniport/workflows/.github/actions/base/set-maven-project-version@pr-93
         with:
           version: ${{ steps.vars.outputs.RC_VERSION }}
           settings-file: .github/settings.xml
@@ -142,7 +142,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.vars.outputs.RC_VERSION }}
 
       - name: Ensure no uncommitted code
-        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@main
+        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@pr-93
 
       # Needs to run after the build, otherwise some dependencies are missing for maven… ¯\_(ツ)_/¯
       - name: Run Checkstyle
@@ -150,7 +150,7 @@ jobs:
           mvn -B -V --no-transfer-progress --settings .github/settings.xml initialize checkstyle:check
 
       - name: Ensure no uncommitted code
-        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@main
+        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@pr-93
 
       # Needs to run after the build, otherwise some dependencies are missing for maven… ¯\_(ツ)_/¯
       - name: Run Spotbugs
@@ -158,7 +158,7 @@ jobs:
           mvn -B -V --no-transfer-progress --settings .github/settings.xml initialize spotbugs:check
 
       - name: Ensure no uncommitted code
-        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@main
+        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@pr-93
 
       - name: Frontend test coverage
         if: ${{ inputs.has_frontend }}

@@ -106,17 +106,17 @@ jobs:
 
       - name: Setup Build Variables (RC Versioning)
         id: vars
-        uses: uniport/workflows/.github/actions/base/setup-maven-build-variables@main
+        uses: uniport/workflows/.github/actions/base/setup-maven-build-variables@pr-93
 
       - name: Derive Branch Name Slug
         uses: gacts/github-slug@c29c0ddd888a1703a6fc06c55a5f6ddd7beae490 # v1
         id: slug
 
       - name: Disable Background Database Triggers
-        uses: uniport/workflows/.github/actions/base/disable-man-db-triggers@main
+        uses: uniport/workflows/.github/actions/base/disable-man-db-triggers@pr-93
 
       - name: Setup Java Development Kit
-        uses: uniport/workflows/.github/actions/base/setup-java@main
+        uses: uniport/workflows/.github/actions/base/setup-java@pr-93
         with:
           architecture: ${{ contains(runner.name, 'macduff') && 'aarch64' || '' }}
           cache-maven: ${{ !contains(runner.name, 'macduff') }}
@@ -138,7 +138,7 @@ jobs:
 
       - name: Configure Read-Only NPM Registry Access
         if: ${{ inputs.needs_npm_access }}
-        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@main
+        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@pr-93
         with:
           token: ${{ secrets.NEXUS_NPM_TOKEN_READ_ONLY }}
           repository: inventage-portal-npm-group
@@ -146,14 +146,14 @@ jobs:
 
       - name: Configure Staging NPM Registry Access
         if: ${{ inputs.needs_npm_access }}
-        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@main
+        uses: uniport/workflows/.github/actions/base/setup-npm-nexus-access@pr-93
         with:
           token: ${{ secrets.NEXUS_NPM_TOKEN_WRITE }}
           repository: inventage-portal-npm-staging
           auth-file: ${{ inputs.npmrc_path }}
 
       - name: Update pom.xml Project Version
-        uses: uniport/workflows/.github/actions/base/set-maven-project-version@main
+        uses: uniport/workflows/.github/actions/base/set-maven-project-version@pr-93
         with:
           version: ${{ steps.vars.outputs.RC_VERSION }}
           settings-file: .github/settings.xml
@@ -205,29 +205,29 @@ jobs:
       - name: Evaluate Report Publishing Permissions
         id: permissions
         if: ${{ success() || failure() }}
-        uses: uniport/workflows/.github/actions/base/check-write-permission@main
+        uses: uniport/workflows/.github/actions/base/check-write-permission@pr-93
 
       - name: Publish Surefire Test Results
         if: ${{ success() || failure() }}
-        uses: uniport/workflows/.github/actions/base/publish-surefire-report@main
+        uses: uniport/workflows/.github/actions/base/publish-surefire-report@pr-93
         with:
           has_permission: ${{ steps.permissions.outputs.has_permission }}
 
       # Reports need to run after build to ensure dependencies are present in local repo
       - name: Publish Checkstyle Static Analysis Results
         if: ${{ success() || failure() }}
-        uses: uniport/workflows/.github/actions/base/publish-checkstyle-report@main
+        uses: uniport/workflows/.github/actions/base/publish-checkstyle-report@pr-93
         with:
           has_permission: ${{ steps.permissions.outputs.has_permission }}
 
       - name: Publish SpotBugs Vulnerability Results
         if: ${{ success() || failure() }}
-        uses: uniport/workflows/.github/actions/base/publish-spotbugs-report@main
+        uses: uniport/workflows/.github/actions/base/publish-spotbugs-report@pr-93
         with:
           has_permission: ${{ steps.permissions.outputs.has_permission }}
 
       - name: Verify Clean Workspace (No Build Artifacts Leaked)
-        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@main
+        uses: uniport/workflows/.github/actions/base/ensure-no-uncommitted-code@pr-93
 
       - name: Analyze Frontend Test Coverage (LCOV)
         if: ${{ inputs.has_frontend }}

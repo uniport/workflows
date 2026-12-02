@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate Version Format
-        uses: uniport/workflows/.github/actions/base/validate-version@main
+        uses: uniport/workflows/.github/actions/base/validate-version@pr-93
         with:
           version: ${{ inputs.version }}
 

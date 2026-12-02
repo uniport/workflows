@@ -34,7 +34,7 @@ jobs:
       contents: write # update changelog
     steps:
       - name: Validate version format
-        uses: uniport/workflows/.github/actions/validate-version@main
+        uses: uniport/workflows/.github/actions/validate-version@pr-93
         with:
           version: ${{ inputs.version }}
 
@@ -50,7 +50,7 @@ jobs:
           git config user.email "${{ github.actor }}@users.noreply.github.com"
 
       - name: Update Changelog
-        uses: uniport/workflows/.github/actions/update-changelog@main
+        uses: uniport/workflows/.github/actions/update-changelog@pr-93
         with:
           version: ${{ inputs.version }}
 

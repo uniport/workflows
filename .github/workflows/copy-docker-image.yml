@@ -37,7 +37,7 @@ jobs:
       packages: write # push docker image
     steps:
       - name: Copy
-        uses: uniport/workflows/.github/actions/copy-docker-images@main
+        uses: uniport/workflows/.github/actions/copy-docker-images@pr-93
         with:
           source_image: ${{ inputs.source_registry }}/${{ inputs.source_image }}:${{ inputs.version }}
           source_credentials: ${{ secrets.source_credentials }}

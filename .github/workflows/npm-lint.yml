@@ -15,7 +15,7 @@ jobs:
         with:
           ref: ${{ github.ref }}
 
-      - uses: uniport/workflows/.github/actions/setup-node-and-dependencies@main
+      - uses: uniport/workflows/.github/actions/setup-node-and-dependencies@pr-93
 
       - name: Linters
         run: npm run lint

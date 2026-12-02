@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate version format
-        uses: uniport/workflows/.github/actions/validate-version@main
+        uses: uniport/workflows/.github/actions/validate-version@pr-93
         with:
           version: ${{ inputs.version }}
 
@@ -54,7 +54,7 @@ jobs:
           echo "JIRA_BASIC_AUTH_TOKEN=$JIRA_BASIC_AUTH_TOKEN" >> $GITHUB_OUTPUT
 
       - name: Release Jira
-        uses: uniport/workflows/.github/actions/release-jira@main
+        uses: uniport/workflows/.github/actions/release-jira@pr-93
         with:
           component_name: ${{ inputs.component_name }}
           semver: ${{ inputs.semver }}

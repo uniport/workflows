@@ -98,7 +98,7 @@ jobs:
       - name: Generate SBOM and Attest
         id: generate
         if: ${{ steps.gate.outputs.should_run == 'true' }}
-        uses: uniport/workflows/.github/actions/base/generate-sbom@main
+        uses: uniport/workflows/.github/actions/base/generate-sbom@pr-93
         with:
           version: ${{ inputs.version }}
           registry: ${{ vars.STAGING_REGISTRY_DOCKER }}
@@ -131,7 +131,7 @@ jobs:
           name: sbom.cyclonedx.json
 
       - name: Upload SBOM to Dependency-Track
-        uses: uniport/workflows/.github/actions/base/upload-sbom-dependency-track@main
+        uses: uniport/workflows/.github/actions/base/upload-sbom-dependency-track@pr-93
         with:
           version: ${{ inputs.version }}
           api-key: ${{ secrets.DEPENDENCY_TRACK_API_KEY }}
