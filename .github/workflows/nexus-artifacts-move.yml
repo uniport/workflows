@@ -44,7 +44,24 @@ jobs:
 
       # https://help.sonatype.com/en/staging.html
       - name: Move artifacts
+        env:
+          TAG: ${{ inputs.tag }}
+          TARGET_REPOSITORY: ${{ inputs.target_repository }}
         run: |
-          curl --fail --silent --show-error -X POST \
+          # On a re-run the artifacts are already moved and Nexus rejects the move with 400. Skip only
+          # when every component with this tag is already in the target repository.
+          COMPONENTS=$(curl --fail-with-body --silent --show-error \
             --user "${{ env.NEXUS3_USER }}:${{ secrets.NEXUS3_PW }}" \
-            ${{ env.NEXUS3_URL }}/service/rest/v1/staging/move/${{ inputs.target_repository }}?tag=\"${{ inputs.tag }}\"
+            --get --data-urlencode "tag=${TAG}" \
+            "${{ env.NEXUS3_URL }}/service/rest/v1/search")
+          echo "${COMPONENTS}" | jq -r '.items[] | "\(.repository): \(.group // "")/\(.name):\(.version)"'
+
+          if echo "${COMPONENTS}" | jq -e --arg target "${TARGET_REPOSITORY}" \
+            '.continuationToken == null and (.items | length > 0) and all(.items[]; .repository == $target)' > /dev/null; then
+            echo "All components tagged ${TAG} are already in ${TARGET_REPOSITORY}, nothing to move"
+            exit 0
+          fi
+
+          curl --fail-with-body --silent --show-error -X POST \
+            --user "${{ env.NEXUS3_USER }}:${{ secrets.NEXUS3_PW }}" \
+            "${{ env.NEXUS3_URL }}/service/rest/v1/staging/move/${TARGET_REPOSITORY}?tag=\"${TAG}\""

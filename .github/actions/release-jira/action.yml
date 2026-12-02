@@ -14,13 +14,18 @@ inputs:
   jira_basic_auth_token:
     description: 'The basic auth token for jira in the form <firstname.lastname@inventage.com>:<token> base64-encoded'
     required: true
+  project_key:
+    description: 'The key of the Jira project that holds the versions'
+    required: false
+    default: 'PORTAL'
 
 runs:
   using: 'composite'
   steps:
-    - name: Update Changelog
+    - name: Release Jira version
       env:
         JIRA_BASIC_AUTH_TOKEN: '${{ inputs.jira_basic_auth_token }}'
+        JIRA_PROJECT_KEY: '${{ inputs.project_key }}'
       shell: bash
       run: |
         ${{ github.action_path }}/jiraRelease.sh "${{ inputs.component_name }}" "${{ inputs.semver }}" "${{ inputs.version }}"

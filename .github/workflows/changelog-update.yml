@@ -57,10 +57,10 @@ jobs:
       - name: Commit
         run: |
           git add ${{ env.CHANGELOG_FILE_NAME }}
-          git commit \
+          git diff --cached --quiet || git commit \
               --no-verify \
               --message "Update changelog with new version and prepare next unreleased version"
 
-      - name: Push tag
+      - name: Push
         run: |
           git push origin ${{ inputs.branch_name }}
