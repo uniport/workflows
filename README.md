@@ -70,7 +70,7 @@ jobs:
       VERSION: ${{ jobs.build.outputs.VERSION }}
   sbom:
     needs: [build]
-    uses: uniport/workflows/.github/workflows/shared-sbom.yml@main
+    uses: uniport/workflows/.github/workflows/shared-sbom.yml@v1
     with:
       version: ${{ needs.build.outputs.VERSION }}
     secrets:
@@ -91,6 +91,59 @@ Required configuration (attestation and upload are skipped with a notice when th
 | Secret   | `DEPENDENCY_TRACK_API_KEY`     | Dependency-Track API key (`BOM_UPLOAD`, project creation) |
 | Variable | `DEPENDENCY_TRACK_PARENT_UUID` | Object Identifier of the Uniport parent project           |
 | Variable | `DEPENDENCY_TRACK_URL`         | Optional, defaults to `https://dtrack.inventage.com`      |
+
+## Versions
+
+Reference the workflows and actions by the major version tag:
+
+```yaml
+uses: uniport/workflows/.github/workflows/release.yml@v1
+```
+
+`v1` points at the latest `1.x.y` release. Pin to `@v1.2.3` to stay on one release. A merge to `main` reaches consumers on `@v1` only once it is released, so an urgent fix needs a patch release.
+
+Inside a release, every reference from one workflow or action to another in this repository is pinned to that release's tag. A consumer on `@v1.2.3` therefore also runs the nested workflows and actions from `v1.2.3`. The pinned references live only in the tagged release commit, which sits on top of the changelog commit on `main` but isn't part of `main`. On `main` they stay `@main`.
+
+### Releasing
+
+Run [Release workflows](./.github/workflows/workflows-release.yml) from `main` with the version to release. It must be the next patch, minor or major after the latest release. A new major also needs `confirm_major`, because consumers on the old major tag stop getting updates.
+
+The workflow:
+
+1. checks the version and fails if it is already released,
+2. moves the `[Unreleased]` entries in `CHANGELOG.md` to a section for the version and pushes that to `main`,
+3. pins all internal references to `@vX.Y.Z` in a commit on top of it, tags it `vX.Y.Z` and pushes the tag,
+4. moves the major tag (`v1`) to that commit,
+5. creates the GitHub release with the changelog section as notes.
+
+If a run fails, fix the cause and run it again with the same version. It skips the steps that are already done.
+
+### Testing a pull request
+
+For each pull request from a branch in this repository, [Workflows preview](./.github/workflows/workflows-preview.yml) pushes a tag `pr-<number>`. In that tag, all internal references are pinned to `pr-<number>` as well. To test the pull request end to end, point a consumer at the tag:
+
+```yaml
+uses: uniport/workflows/.github/workflows/release.yml@pr-91
+```
+
+The tag follows every push to the pull request and is deleted when the pull request is closed. Pull requests from forks and from Dependabot get no preview tag.
+
+### Setup
+
+The release and the preview push commits that change workflow files. Only a GitHub App token with the `workflows` permission can push those, so both use the Uniport GitHub App:
+
+- The App is installed on this repository with **Contents** and **Workflows** set to read and write.
+- The organization variable `UNIPORT_GITHUB_APP_CLIENT_ID` and the secret `UNIPORT_APP_PRIVATE_KEY` are available to this repository.
+
+Three tag rulesets (Settings → Rules → Rulesets) protect the releases. A bypass applies to a whole ruleset, so creating a release tag and changing one need separate rulesets:
+
+| Ruleset              | Target tags | Rules                                     | Bypass                  |
+| :------------------- | :---------- | :---------------------------------------- | :---------------------- |
+| Release tag creation | `v*.*.*`    | Restrict creations                        | Uniport GitHub App only |
+| Release tags         | `v*.*.*`    | Restrict updates, restrict deletions      | none                    |
+| Major version        | `v1`, `v2`  | Restrict creations, updates and deletions | Uniport GitHub App only |
+
+Add a tag to the major version ruleset before releasing the next major.
 
 ## Workflows vs. Actions
 
