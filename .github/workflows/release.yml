@@ -166,24 +166,43 @@ jobs:
             echo "Tag ${TAG_NAME} already exists at ${RELEASE_COMMIT} (re-run), fine"
           fi
 
-      - name: Encode Jira credentials
-        id: jira
-        if: ${{ inputs.jira_release && inputs.jira_release_name_prefix != '' }}
-        shell: bash
-        run: |
-          JIRA_BASIC_AUTH_TOKEN=$(echo -n "${{ vars.ATLASSIAN_AUTH_USR }}:${{ secrets.ATLASSIAN_AUTH_TOKEN }}" | base64 -w0 -)
-          echo "::add-mask::${JIRA_BASIC_AUTH_TOKEN}"
-          echo "JIRA_BASIC_AUTH_TOKEN=${JIRA_BASIC_AUTH_TOKEN}" >> "$GITHUB_OUTPUT"
-
+      # Read-only, so it can't release anything, whichever version of release-jira is on main.
+      # Mirrors the checks in release-jira/jiraRelease.sh.
       - name: Check Jira release
         if: ${{ inputs.jira_release && inputs.jira_release_name_prefix != '' }}
-        uses: uniport/workflows/.github/actions/release-jira@main
-        with:
-          component_name: ${{ inputs.jira_release_name_prefix }}
-          semver: ${{ needs.setup.outputs.SEM_VER }}
-          version: ${{ inputs.version }}
-          jira_basic_auth_token: ${{ steps.jira.outputs.JIRA_BASIC_AUTH_TOKEN }}
-          check_only: 'true'
+        shell: bash
+        env:
+          JIRA_USER: ${{ vars.ATLASSIAN_AUTH_USR }}
+          JIRA_TOKEN: ${{ secrets.ATLASSIAN_AUTH_TOKEN }}
+          RELEASE_NAME: ${{ inputs.jira_release_name_prefix }} ${{ needs.setup.outputs.SEM_VER }}
+          NEXT_NAME: ${{ inputs.jira_release_name_prefix }} NEXT
+          DESCRIPTION: ${{ inputs.version }}
+        run: |
+          # Jira Cloud answers 404 (not 401) for invalid credentials: anonymous users can't see the project.
+          if ! VERSIONS=$(curl --silent --fail-with-body --show-error --user "${JIRA_USER}:${JIRA_TOKEN}" \
+              "https://inventage-all.atlassian.net/rest/api/2/project/PORTAL/versions"); then
+            echo "Error: Cannot read the versions of Jira project PORTAL. Has the ATLASSIAN_AUTH_TOKEN expired, or has the account lost access to the project?"
+            echo "${VERSIONS}"
+            exit 1
+          fi
+          field() {
+            jq -r --arg name "$1" --arg field "$2" '.[] | select(.name == $name) | .[$field] | tostring' <<<"${VERSIONS}"
+          }
+
+          if [[ "$(field "${RELEASE_NAME}" released)" == "true" ]]; then
+            echo "'${RELEASE_NAME}' is already released (re-run), fine"
+          elif [[ -n "$(field "${RELEASE_NAME}" id)" ]]; then
+            if [[ "$(field "${RELEASE_NAME}" description)" != "${DESCRIPTION}" ]]; then
+              echo "Error: '${RELEASE_NAME}' already exists but wasn't created by a release run (its description isn't '${DESCRIPTION}'). Delete it or merge it into '${NEXT_NAME}' in Jira, then re-run."
+              exit 1
+            fi
+            echo "'${RELEASE_NAME}' was renamed by an earlier run (re-run), fine"
+          elif [[ -z "$(field "${NEXT_NAME}" id)" ]]; then
+            echo "Error: Neither '${RELEASE_NAME}' nor '${NEXT_NAME}' exists in Jira project PORTAL"
+            exit 1
+          else
+            echo "Jira release of '${RELEASE_NAME}' can be done"
+          fi
 
   promote:
     name: Promote Nexus Artifact

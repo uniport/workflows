@@ -90,9 +90,13 @@ function addNewCompareLink() {
   sed -i -E "s,$UNRELEASED_MARKDOWN_LINK_PATTERN,$MARKDOWN_LINK_BOILERPLATE,g" "$CHANGELOG_FILE"
 }
 
+function hasVersionSection() {
+  grep -qE "^##\s?\[${VERSION//./\\.}\]" "$CHANGELOG_FILE"
+}
+
 # On a re-run the changelog already has this version. Running again would turn the new, empty
 # unreleased section into a second section for it.
-if grep -qE "^##\s?\[${VERSION//./\\.}\]" "$CHANGELOG_FILE"; then
+if hasVersionSection; then
   echo "$CHANGELOG_FILE already has a section for $VERSION, not changing it"
   exit 0
 fi
@@ -100,3 +104,9 @@ fi
 updateNexusLinks
 addNewUnreleasedSection
 addNewCompareLink
+
+# Without an [Unreleased] header the edits above add no section, and the release would ship without one.
+if ! hasVersionSection; then
+  echo "Error: $CHANGELOG_FILE has no [Unreleased] section to turn into $VERSION" >&2
+  exit 1
+fi

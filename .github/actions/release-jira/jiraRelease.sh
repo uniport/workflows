@@ -108,6 +108,14 @@ if [[ -z "${idRelease}" ]] && [[ -z "${idNEXT}" ]]; then
     exit 1
 fi
 
+# An unreleased "<component> <semver>" counts as a re-run only if an earlier run renamed it, which also
+# set its description. One created by hand holds none of NEXT's tickets, so releasing it would be wrong.
+if [[ -n "${idRelease}" ]] && [[ -n "${NEW_VERSION_DESCRIPTION}" ]] &&
+    [[ "$(getVersionField "${RELEASE_NAME}" description)" != "${NEW_VERSION_DESCRIPTION}" ]]; then
+    echo "Error: '${RELEASE_NAME}' already exists but wasn't created by a release run (its description isn't '${NEW_VERSION_DESCRIPTION}'). Delete it or merge it into '${NEXT_NAME}' in Jira, then re-run." >&2
+    exit 1
+fi
+
 if [[ "${CHECK_ONLY}" == true ]]; then
     echo "--> Jira release of '${RELEASE_NAME}' can be done"
     exit 0
