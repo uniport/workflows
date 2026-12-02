@@ -9,12 +9,11 @@
 #   - is not X.Y.Z,
 #   - is not higher than the latest other release tag,
 #   - is not the next patch, minor or major after it,
-#   - starts a new major without confirm-major=true,
+#   - starts a new major (or a first release other than 1.x) without
+#     confirm-major=true,
 #   - is already released (tag, GitHub release and major tag all in place),
 #   - has a tag that does not sit on top of its changelog commit on main.
 # A release that stopped halfway passes, and the workflow resumes it.
-#
-# Writes tag, major_tag and changelog_commit to $GITHUB_OUTPUT when set.
 
 set -euo pipefail
 
@@ -59,6 +58,9 @@ if [[ -n "$latest" ]]; then
     *) fail "$tag does not follow $latest. Use $next_patch, $next_minor or $next_major" ;;
   esac
 else
+  if [[ "$major" != "1" && "$confirm_major" != "true" ]]; then
+    fail "There are no releases yet and $tag would start at major $major, not 1. Re-run with confirm_major to go ahead"
+  fi
   echo "No earlier release tags, $tag will be the first release"
 fi
 
@@ -81,12 +83,4 @@ elif [[ -n "$changelog_commit" ]]; then
   echo "The changelog already has $version (commit $changelog_commit), resuming the release from there"
 else
   echo "Releasing $tag"
-fi
-
-if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  {
-    echo "tag=$tag"
-    echo "major_tag=$major_tag"
-    echo "changelog_commit=$changelog_commit"
-  } >>"$GITHUB_OUTPUT"
 fi

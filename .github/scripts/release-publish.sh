@@ -23,7 +23,10 @@ version="$1"
 tag="v$version"
 major_tag="v${version%%.*}"
 remote="${RELEASE_REMOTE:-origin}"
-scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Copy the scripts: step 2 checks out the changelog commit, which on a re-run
+# can be older than the main these scripts (and the preflight) come from.
+scripts=$(mktemp -d)
+cp "$(dirname "${BASH_SOURCE[0]}")"/*.sh "$scripts/"
 
 # 1. Changelog on main
 "$scripts/cut-changelog.sh" "$version"
