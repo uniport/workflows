@@ -53,13 +53,29 @@ jobs:
 
       - name: Create Git Tag
         shell: bash
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
           echo "Running on branch: $(git rev-parse --abbrev-ref HEAD)"
 
+          # On a re-run the tag already exists. Keep it if it points at the commit being released,
+          # fail otherwise.
+          if git rev-parse --quiet --verify "refs/tags/${TAG_NAME}" > /dev/null; then
+            TAGGED_COMMIT=$(git rev-parse "${TAG_NAME}^{commit}")
+            RELEASE_COMMIT=$(git rev-parse "${COMMIT_SHA}^{commit}")
+            if [[ "${TAGGED_COMMIT}" == "${RELEASE_COMMIT}" ]]; then
+              echo "Tag ${TAG_NAME} already points at ${RELEASE_COMMIT}, nothing to do"
+              exit 0
+            fi
+            echo "Error: Tag ${TAG_NAME} already exists and points at ${TAGGED_COMMIT}, not at ${RELEASE_COMMIT}"
+            exit 1
+          fi
+
           git tag \
-            --annotate "${{ inputs.tag_name }}" \
+            --annotate "${TAG_NAME}" \
             --message "${{ inputs.tag_message }}" \
-            "${{inputs.commit_sha }}"
+            "${COMMIT_SHA}"
 
       # There's an issue in GitHub where changes cannot be pushed from an action if the tag points to a commit where
       # the contents of .github/workflows/ are not identical to the contents of .github/workflows/ on the latest commit of any branch!

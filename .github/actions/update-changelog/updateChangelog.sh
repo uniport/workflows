@@ -90,6 +90,13 @@ function addNewCompareLink() {
   sed -i -E "s,$UNRELEASED_MARKDOWN_LINK_PATTERN,$MARKDOWN_LINK_BOILERPLATE,g" "$CHANGELOG_FILE"
 }
 
+# On a re-run the changelog already has this version. Running again would turn the new, empty
+# unreleased section into a second section for it.
+if grep -qE "^##\s?\[${VERSION//./\\.}\]" "$CHANGELOG_FILE"; then
+  echo "$CHANGELOG_FILE already has a section for $VERSION, not changing it"
+  exit 0
+fi
+
 updateNexusLinks
 addNewUnreleasedSection
 addNewCompareLink

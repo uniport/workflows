@@ -135,10 +135,60 @@ jobs:
           - **PATCH**: \`${{ steps.parse.outputs.PATCH }}\`
           EOF
 
+  # Catches what would make the release fail halfway, before anything irreversible runs.
+  preflight:
+    name: Preflight checks
+    needs: [setup]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        if: ${{ inputs.create_tag }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check git tag
+        if: ${{ inputs.create_tag }}
+        shell: bash
+        env:
+          TAG_NAME: ${{ needs.setup.outputs.SEM_VER }}
+          COMMIT_SHA: ${{ needs.setup.outputs.COMMIT_SHA }}
+        run: |
+          if git rev-parse --quiet --verify "refs/tags/${TAG_NAME}" > /dev/null; then
+            TAGGED_COMMIT=$(git rev-parse "${TAG_NAME}^{commit}")
+            RELEASE_COMMIT=$(git rev-parse "${COMMIT_SHA}^{commit}")
+            if [[ "${TAGGED_COMMIT}" != "${RELEASE_COMMIT}" ]]; then
+              echo "Error: Tag ${TAG_NAME} already exists and points at ${TAGGED_COMMIT}, not at ${RELEASE_COMMIT}"
+              exit 1
+            fi
+            echo "Tag ${TAG_NAME} already exists at ${RELEASE_COMMIT} (re-run), fine"
+          fi
+
+      - name: Encode Jira credentials
+        id: jira
+        if: ${{ inputs.jira_release && inputs.jira_release_name_prefix != '' }}
+        shell: bash
+        run: |
+          JIRA_BASIC_AUTH_TOKEN=$(echo -n "${{ vars.ATLASSIAN_AUTH_USR }}:${{ secrets.ATLASSIAN_AUTH_TOKEN }}" | base64 -w0 -)
+          echo "::add-mask::${JIRA_BASIC_AUTH_TOKEN}"
+          echo "JIRA_BASIC_AUTH_TOKEN=${JIRA_BASIC_AUTH_TOKEN}" >> "$GITHUB_OUTPUT"
+
+      - name: Check Jira release
+        if: ${{ inputs.jira_release && inputs.jira_release_name_prefix != '' }}
+        uses: uniport/workflows/.github/actions/release-jira@main
+        with:
+          component_name: ${{ inputs.jira_release_name_prefix }}
+          semver: ${{ needs.setup.outputs.SEM_VER }}
+          version: ${{ inputs.version }}
+          jira_basic_auth_token: ${{ steps.jira.outputs.JIRA_BASIC_AUTH_TOKEN }}
+          check_only: 'true'
+
   promote:
     name: Promote Nexus Artifact
     if: ${{ inputs.promote_docker_helm_artifacts || inputs.promote_maven_artifacts || inputs.promote_npm_artifacts }}
-    needs: [setup]
+    needs: [setup, preflight]
     uses: uniport/workflows/.github/workflows/move-nexus-artifacts.yml@main
     with:
       version: ${{ inputs.version }}
@@ -151,7 +201,7 @@ jobs:
   git-tag:
     name: Create git tag
     if: ${{ inputs.create_tag }}
-    needs: [setup]
+    needs: [setup, preflight]
     uses: uniport/workflows/.github/workflows/git-tag.yml@main
     permissions:
       contents: write # create tag
@@ -163,7 +213,7 @@ jobs:
   changelog:
     name: Update changelog
     if: ${{ inputs.update_changelog }}
-    needs: [setup]
+    needs: [setup, preflight]
     uses: uniport/workflows/.github/workflows/changelog-update.yml@main
     permissions:
       contents: write # update changelog
@@ -174,8 +224,8 @@ jobs:
   git-patch-branch:
     name: Create patch branch
     # Logic: Run if requested AND previous mandatory steps (changelog) succeeded or were skipped
-    if: ${{ always() && inputs.create_patch_branch && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') }}
-    needs: [setup, changelog]
+    if: ${{ always() && inputs.create_patch_branch && needs.preflight.result == 'success' && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') }}
+    needs: [setup, preflight, changelog]
     uses: uniport/workflows/.github/workflows/git-patch-branch-create.yml@main
     permissions:
       contents: write # create branch
@@ -188,8 +238,8 @@ jobs:
   bump-version:
     name: Bump version
     # Logic: Run if requested AND all previous git-modifying jobs succeeded or were skipped
-    if: ${{ always() && inputs.bump_version && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') && (needs.git-patch-branch.result == 'success' || needs.git-patch-branch.result == 'skipped') }}
-    needs: [setup, git-patch-branch, changelog]
+    if: ${{ always() && inputs.bump_version && needs.preflight.result == 'success' && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') && (needs.git-patch-branch.result == 'success' || needs.git-patch-branch.result == 'skipped') }}
+    needs: [setup, preflight, git-patch-branch, changelog]
     uses: uniport/workflows/.github/workflows/version-bump.yml@main
     permissions:
       contents: write # update version
@@ -202,7 +252,7 @@ jobs:
   jira-release:
     name: Do Jira release
     if: ${{ inputs.jira_release && inputs.jira_release_name_prefix != '' }}
-    needs: [setup]
+    needs: [setup, preflight]
     uses: uniport/workflows/.github/workflows/jira-release.yml@main
     with:
       version: ${{ inputs.version }}
@@ -214,7 +264,7 @@ jobs:
   archetype:
     name: Update Archetype
     if: ${{ inputs.update_archetype && inputs.archetype_component_name != '' }}
-    needs: [setup]
+    needs: [setup, preflight]
     uses: uniport/workflows/.github/workflows/update-archetype.yml@main
     with:
       version: ${{ inputs.version }}
@@ -225,10 +275,12 @@ jobs:
 
   announce:
     name: Announce new release
-    # Policy: Only announce if all required release steps completed without failure
-    if: ${{ inputs.send_announcement }}
+    # Announce when no release job failed or was cancelled. Without always(), a single skipped job
+    # (a step switched off) would skip the announcement.
+    if: ${{ always() && inputs.send_announcement && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     needs:
       - setup
+      - preflight
       - promote
       - git-tag
       - changelog

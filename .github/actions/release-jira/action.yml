@@ -14,13 +14,23 @@ inputs:
   jira_basic_auth_token:
     description: 'The basic auth token for jira in the form <firstname.lastname@inventage.com>:<token> base64-encoded'
     required: true
+  project_key:
+    description: 'The key of the Jira project that holds the versions'
+    required: false
+    default: 'PORTAL'
+  check_only:
+    description: 'Only check that the release can be done, change nothing in Jira'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
   steps:
-    - name: Update Changelog
+    - name: Release Jira version
       env:
         JIRA_BASIC_AUTH_TOKEN: '${{ inputs.jira_basic_auth_token }}'
+        JIRA_PROJECT_KEY: '${{ inputs.project_key }}'
+        CHECK_FLAG: ${{ inputs.check_only == 'true' && '--check' || '' }}
       shell: bash
       run: |
-        ${{ github.action_path }}/jiraRelease.sh "${{ inputs.component_name }}" "${{ inputs.semver }}" "${{ inputs.version }}"
+        ${{ github.action_path }}/jiraRelease.sh $CHECK_FLAG "${{ inputs.component_name }}" "${{ inputs.semver }}" "${{ inputs.version }}"

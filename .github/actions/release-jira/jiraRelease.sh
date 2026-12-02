@@ -8,7 +8,7 @@
 set -EeuCo pipefail
 
 declare -r API_URL='https://inventage-all.atlassian.net/rest/api/2'
-declare -r PROJECT_KEY='PORTAL'
+declare -r PROJECT_KEY=${JIRA_PROJECT_KEY:-'PORTAL'}
 declare -r BASIC_AUTH_TOKEN=${JIRA_BASIC_AUTH_TOKEN:-""}
 
 function printUsage {
@@ -17,46 +17,47 @@ function printUsage {
 
     Usage:
             $0 Portal-Messaging 6.1.0 6.1.0-202305250929-344-6b6afe9
+
+    Only check that the release can be done (credentials, project, versions), change nothing:
+            $0 --check Portal-Messaging 6.1.0
 EOF
 }
 
-function getVersionId() {
-    local versionName=$1
-    curl --silent --fail --show-error \
+function jira() {
+    curl --silent --fail-with-body --show-error \
         -H "Authorization: Basic ${BASIC_AUTH_TOKEN}" \
-        ${API_URL}/project/${PROJECT_KEY}/versions |
-        jq -r ".[] | select(.name == \"${versionName}\") | .id"
+        -H 'Accept: application/json' \
+        -H 'Content-Type: application/json' \
+        "$@"
 }
 
-function updateNEXTVersion() {
-    # Update the name of the next version
+function getVersions() {
+    # Jira Cloud answers 404 (not 401) when the credentials are invalid: the request is treated as
+    # anonymous, and anonymous users can't see the project.
+    if ! VERSIONS_JSON=$(jira "${API_URL}/project/${PROJECT_KEY}/versions"); then
+        echo "Error: Cannot read the versions of Jira project ${PROJECT_KEY}. Has the ATLASSIAN_AUTH_TOKEN expired, or has the account lost access to the project?" >&2
+        echo "${VERSIONS_JSON}" >&2
+        exit 1
+    fi
+}
+
+function getVersionField() {
+    local versionName=$1
+    local field=$2
+    jq -r --arg name "${versionName}" --arg field "${field}" \
+        '.[] | select(.name == $name) | .[$field] | tostring' <<<"${VERSIONS_JSON}"
+}
+
+function renameVersion() {
     local id=$1
-
-    curl --silent --fail --show-error \
-        -X PUT \
-        -H "Authorization: Basic ${BASIC_AUTH_TOKEN}" \
-        -H 'Accept: application/json' \
-        -H 'Content-Type: application/json' \
-        --url "${API_URL}/version/${id}" \
-        --data "{
-            \"name\": \"${COMPONENT} ${NEW_VERSION}\",
-            \"description\": \"${NEW_VERSION_DESCRIPTION}\"
-        }"
+    jira -X PUT --url "${API_URL}/version/${id}" \
+        --data "$(jq -n --arg name "${RELEASE_NAME}" --arg desc "${NEW_VERSION_DESCRIPTION}" '{name: $name, description: $desc}')"
 }
 
-function createNewVersion() {
+function createVersion() {
     local versionName=$1
-
-    curl --silent --fail --show-error \
-        -X POST \
-        -H "Authorization: Basic ${BASIC_AUTH_TOKEN}" \
-        -H 'Accept: application/json' \
-        -H 'Content-Type: application/json' \
-        --url "${API_URL}"/version \
-        --data "{
-            \"name\": \"${versionName}\",
-            \"project\": \"${PROJECT_KEY}\"
-        }"
+    jira -X POST --url "${API_URL}/version" \
+        --data "$(jq -n --arg name "${versionName}" --arg project "${PROJECT_KEY}" '{name: $name, project: $project}')"
 }
 
 function releaseVersion() {
@@ -65,51 +66,66 @@ function releaseVersion() {
     local releaseDate
     releaseDate=$(LC_ALL=en_US.utf8 date +%F)
 
-    curl --silent --fail --show-error \
-        -X PUT \
-        -H "Authorization: Basic ${BASIC_AUTH_TOKEN}" \
-        -H 'Accept: application/json' \
-        -H 'Content-Type: application/json' \
-        --url "${API_URL}/version/${versionId}" \
-        --data "{
-            \"released\": true,
-            \"moveUnfixedIssuesTo\": \"${moveUnfixedIssuesTo}\",
-            \"releaseDate\": \"${releaseDate}\"
-        }"
+    jira -X PUT --url "${API_URL}/version/${versionId}" \
+        --data "$(jq -n --arg move "${moveUnfixedIssuesTo}" --arg date "${releaseDate}" '{released: true, moveUnfixedIssuesTo: $move, releaseDate: $date}')"
 }
 
-if [[ "$#" -lt 3 ]]; then
+CHECK_ONLY=false
+if [[ "${1:-}" == "--check" ]]; then
+    CHECK_ONLY=true
+    shift
+fi
+
+if [[ "$#" -lt 2 ]] || { [[ "${CHECK_ONLY}" == false ]] && [[ "$#" -lt 3 ]]; }; then
     printUsage
-    exit
+    exit 1
 fi
 
 declare -r COMPONENT="$1"
 declare -r NEW_VERSION="$2"
-declare -r NEW_VERSION_DESCRIPTION="$3"
+declare -r NEW_VERSION_DESCRIPTION="${3:-}"
+declare -r NEXT_NAME="${COMPONENT} NEXT"
+declare -r RELEASE_NAME="${COMPONENT} ${NEW_VERSION}"
 
 # The workflow is as follows:
-# 1) find current -NEXT version
-# 2) update said version with description & new name
-# 3) create another -NEXT version
-# 4) update previous with (the one from 2) to status release and move open tickets to new -NEXT version
+# 1) rename the current "<component> NEXT" version to "<component> <semver>"
+# 2) create a new "<component> NEXT" version
+# 3) release the renamed version and move its open tickets to the new NEXT version
+#
+# Each step checks whether it already happened, so a release that failed halfway can be re-run.
 
-idNEXT=$(getVersionId "${COMPONENT} NEXT")
-readonly idNEXT
-if [ -z "${idNEXT}" ]; then
-    echo "Empty id. Have you properly setup authentication?"
+getVersions
+idRelease=$(getVersionField "${RELEASE_NAME}" id)
+idNEXT=$(getVersionField "${NEXT_NAME}" id)
+
+if [[ -n "${idRelease}" ]] && [[ "$(getVersionField "${RELEASE_NAME}" released)" == "true" ]]; then
+    echo "--> '${RELEASE_NAME}' is already released, nothing to do"
+    exit 0
+fi
+
+if [[ -z "${idRelease}" ]] && [[ -z "${idNEXT}" ]]; then
+    echo "Error: Neither '${RELEASE_NAME}' nor '${NEXT_NAME}' exists in Jira project ${PROJECT_KEY}" >&2
     exit 1
 fi
-echo "--> ..-NEXT version has id: ${idNEXT}"
 
-# Update name of NEXT version to 3.1.0
-echo "--> Updating name & description for versionId=${idNEXT}"
-updateNEXTVersion "${idNEXT}"
+if [[ "${CHECK_ONLY}" == true ]]; then
+    echo "--> Jira release of '${RELEASE_NAME}' can be done"
+    exit 0
+fi
 
-# Create new -NEXT version
-echo "--> Creating new -NEXT version"
-createNewVersion "${COMPONENT} NEXT"
-newNextVersion=$(getVersionId "${COMPONENT} NEXT")
-readonly newNextVersion
+if [[ -z "${idRelease}" ]]; then
+    echo "--> Renaming '${NEXT_NAME}' (id ${idNEXT}) to '${RELEASE_NAME}'"
+    renameVersion "${idNEXT}"
+    idRelease="${idNEXT}"
+    idNEXT=""
+else
+    echo "--> '${RELEASE_NAME}' already exists (id ${idRelease}), not renaming"
+fi
 
-# Release the updated version
-releaseVersion "${idNEXT}" "${newNextVersion}"
+if [[ -z "${idNEXT}" ]]; then
+    echo "--> Creating new '${NEXT_NAME}' version"
+    idNEXT=$(createVersion "${NEXT_NAME}" | jq -r '.id')
+fi
+
+echo "--> Releasing '${RELEASE_NAME}' (id ${idRelease}), moving open issues to '${NEXT_NAME}' (id ${idNEXT})"
+releaseVersion "${idRelease}" "${idNEXT}"
