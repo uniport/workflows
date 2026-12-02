@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `copy-docker-images` failed with `not found` when pulling skopeo: Quay rebuilt `quay.io/skopeo/stable:v1.22.2` on 2026-09-18 and deleted the manifest the action was pinned to. The pin now points at the current digest. This broke the GHCR mirror of `uniport-gateway` releases
 - The shared release workflow can be re-run after a failed release. Before, a re-run failed on every step the first run had already done (git tag, Nexus move, version bump, archetype registration), and the changelog step added a second section for the same version. The Jira release, git tag, changelog, version bump and Nexus move now skip work that is already done. A new `preflight` job checks the existing tag and Jira access before anything irreversible runs; `jiraRelease.sh` explains a Jira 404 as a likely expired `ATLASSIAN_AUTH_TOKEN` and takes the project from the new `project_key` input (default `PORTAL`). The release announcement now runs when no job failed, so repositories without a Jira prefix or archetype component no longer lose it to a skipped job ([GH-91](https://github.com/uniport/workflows/pull/91))
 - `shared-maven-build.yml` runs `mvn install` instead of `mvn deploy` on `dependabot/*` branches. Dependabot PR builds published an RC to Nexus staging in every repository using the shared build pipeline, although the callers are meant to build without publishing ([GH-85](https://github.com/uniport/workflows/issues/85)). All other branches keep running `mvn deploy`
 

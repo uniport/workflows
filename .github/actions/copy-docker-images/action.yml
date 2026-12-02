@@ -30,7 +30,9 @@ runs:
         # Pinned by digest since this runs with registry credentials; the tag documents the
         # release the digest belongs to. Bump both together
         # (docker buildx imagetools inspect quay.io/skopeo/stable:<tag>).
-        skopeo() { docker run --rm quay.io/skopeo/stable:v1.22.2@sha256:c7d3c512612f52805023cd38351081dad7e2729fc13d14b701e47c7c8bdd6615 "$@"; }
+        # Quay rebuilds release tags and deletes the old manifests, so a pinned digest can stop
+        # resolving ("not found") even though the tag still exists. Re-run the command above then.
+        skopeo() { docker run --rm quay.io/skopeo/stable:v1.22.2@sha256:2b7d76dde38c5924e1945348840c58786fc192201f2fd545832e58b53d26f7b8 "$@"; }
 
         skopeo copy --all \
           --src-creds "$SRC_CREDS" --dest-creds "$DST_CREDS" \
