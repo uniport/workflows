@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: workflows-preview-${{ github.event.pull_request.number }}
@@ -69,9 +70,22 @@ jobs:
         env:
           PREVIEW_TAG: pr-${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_TOKEN: ${{ github.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          if [[ ! -f .github/scripts/pin-internal-refs.sh ]]; then
+            echo "::notice::This branch predates preview tags. Rebase it onto main to get a $PREVIEW_TAG preview."
+            exit 0
+          fi
+          # A re-run of an older run would roll the tag back, or bring it back after the PR closed.
+          live=$(GH_TOKEN="$PR_TOKEN" gh api "repos/$GH_REPO/pulls/$PR" --jq '"\(.state) \(.head.sha)"')
+          if [[ "$live" != "open $HEAD_SHA" ]]; then
+            echo "::notice::PR #$PR is now '$live', not open at $HEAD_SHA. Not publishing this stale run."
+            exit 0
+          fi
           user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
@@ -99,13 +113,20 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - name: Delete preview tag
         env:
           PREVIEW_TAG: pr-${{ github.event.pull_request.number }}
+          PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # A re-run of this job after the PR was reopened would delete the live preview.
+          if [[ "$(gh api "repos/$GH_REPO/pulls/$PR" --jq .state)" == "open" ]]; then
+            echo "::notice::PR #$PR is open again, keeping $PREVIEW_TAG"
+            exit 0
+          fi
           if gh api "repos/$GH_REPO/git/ref/tags/$PREVIEW_TAG" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$PREVIEW_TAG"
             echo "Deleted $PREVIEW_TAG"

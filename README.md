@@ -135,12 +135,13 @@ The release and the preview push commits that change workflow files. Only a GitH
 - The App is installed on this repository with **Contents** and **Workflows** set to read and write.
 - The organization variable `UNIPORT_GITHUB_APP_CLIENT_ID` and the secret `UNIPORT_APP_PRIVATE_KEY` are available to this repository.
 
-Two tag rulesets (Settings → Rules → Rulesets) protect the releases:
+Three tag rulesets (Settings → Rules → Rulesets) protect the releases. A bypass applies to a whole ruleset, so creating a release tag and changing one need separate rulesets:
 
-| Ruleset       | Target tags | Rules                                     | Bypass                  |
-| :------------ | :---------- | :---------------------------------------- | :---------------------- |
-| Release tags  | `v*.*.*`    | Restrict updates, restrict deletions      | none                    |
-| Major version | `v1`, `v2`  | Restrict creations, updates and deletions | Uniport GitHub App only |
+| Ruleset              | Target tags | Rules                                     | Bypass                  |
+| :------------------- | :---------- | :---------------------------------------- | :---------------------- |
+| Release tag creation | `v*.*.*`    | Restrict creations                        | Uniport GitHub App only |
+| Release tags         | `v*.*.*`    | Restrict updates, restrict deletions      | none                    |
+| Major version        | `v1`, `v2`  | Restrict creations, updates and deletions | Uniport GitHub App only |
 
 Add a tag to the major version ruleset before releasing the next major.
 
