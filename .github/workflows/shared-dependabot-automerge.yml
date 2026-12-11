@@ -22,6 +22,9 @@
 # Technical Details:
 # - Callers must trigger on 'pull_request_target' so this policy always runs
 #   from the default branch and cannot be altered from within the PR itself.
+#   Public repositories must trigger on 'pull_request' instead, because GitHub
+#   blocks 'pull_request_target' there by default. The policy then runs from
+#   the PR branch, which is acceptable since only 'dependabot[bot]' arms it.
 # - The job is restricted to the 'dependabot[bot]' actor; a human pushing
 #   additional commits to a Dependabot branch changes the actor and disarms it.
 #   The merge is performed immediately (GitHub's 'auto-merge' is deliberately
