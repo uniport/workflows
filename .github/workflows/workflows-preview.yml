@@ -1,0 +1,135 @@
+# Pull request checks for the release pinning, plus a preview tag per PR.
+#
+# pin-check: pins all internal references to a dummy tag and fails if any
+#   @main reference is left or the result doesn't pass actionlint.
+# publish: pushes a `pr-<number>` tag with all internal references pinned to
+#   itself, so a consumer can test the PR end to end with
+#   `uses: uniport/workflows/.github/workflows/<file>.yml@pr-<number>`.
+#   Only for branches in this repository, not forks or Dependabot.
+# cleanup: deletes the tag when the PR is closed.
+
+name: Workflows preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: workflows-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pin-check:
+    name: Pin check
+    runs-on: ubuntu-latest
+    if: github.event.action != 'closed'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pin internal references
+        run: .github/scripts/pin-internal-refs.sh v0.0.0
+      - name: actionlint
+        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+        with:
+          shellcheck: false
+
+  publish:
+    name: Publish preview tag
+    runs-on: ubuntu-latest
+    needs: pin-check
+    if: >-
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.head_ref, 'dependabot/')
+    steps:
+      # The preview commit changes workflow files, which GITHUB_TOKEN may not push.
+      - name: Generate GitHub App token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app-token
+        with:
+          client-id: ${{ vars.UNIPORT_GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.UNIPORT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            workflows
+
+      # The branch head, not the merge commit GitHub checks out for PRs by default.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Push preview tag
+        env:
+          PREVIEW_TAG: pr-${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ ! -f .github/scripts/pin-internal-refs.sh ]]; then
+            echo "::notice::This branch predates preview tags. Rebase it onto main to get a $PREVIEW_TAG preview."
+            exit 0
+          fi
+          # A re-run of an older run would roll the tag back, or bring it back after the PR closed.
+          live=$(GH_TOKEN="$PR_TOKEN" gh api "repos/$GH_REPO/pulls/$PR" --jq '"\(.state) \(.head.sha)"')
+          if [[ "$live" != "open $HEAD_SHA" ]]; then
+            echo "::notice::PR #$PR is now '$live', not open at $HEAD_SHA. Not publishing this stale run."
+            exit 0
+          fi
+          user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          .github/scripts/pin-internal-refs.sh "$PREVIEW_TAG"
+          git commit -q -a -m "Preview of ${HEAD_SHA}, internal references pinned to ${PREVIEW_TAG}"
+          git tag -f "$PREVIEW_TAG"
+          git push -f origin "refs/tags/$PREVIEW_TAG"
+          {
+            echo "### Preview tag \`$PREVIEW_TAG\`"
+            echo ""
+            echo "Test this PR from a consumer repository with:"
+            echo ""
+            echo '```yaml'
+            echo "uses: uniport/workflows/.github/workflows/<workflow>.yml@$PREVIEW_TAG"
+            echo '```'
+            echo ""
+            echo "Nested workflows and actions load from the same tag. It follows every push to the PR and is deleted when the PR closes."
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    name: Delete preview tag
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Delete preview tag
+        env:
+          PREVIEW_TAG: pr-${{ github.event.pull_request.number }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A re-run of this job after the PR was reopened would delete the live preview.
+          if [[ "$(gh api "repos/$GH_REPO/pulls/$PR" --jq .state)" == "open" ]]; then
+            echo "::notice::PR #$PR is open again, keeping $PREVIEW_TAG"
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$PREVIEW_TAG" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$PREVIEW_TAG"
+            echo "Deleted $PREVIEW_TAG"
+          else
+            echo "$PREVIEW_TAG does not exist, nothing to delete"
+          fi
