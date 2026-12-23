@@ -80,6 +80,27 @@ jobs:
       DEPENDENCY_TRACK_API_KEY: ${{ secrets.DEPENDENCY_TRACK_API_KEY }}
 ```
 
+### One SBOM per image (opt-in)
+
+By default all images and the npm project end up in one merged SBOM, which is attached to every image and uploaded as one Dependency-Track project. With `per_image_sbom: true` (`sbom_per_image: true` in the shared build pipeline) every image gets its own SBOM instead:
+
+- **SBOM**: the syft scan of the image (without syft's per-file entries), plus the extra sources mapped to that image in `sbom_sources`. `npm_path` / `sbom_npm_path` is ignored in this mode. The SBOMs and a `projects.tsv` (file, image) are stored as the `sbom-per-image` run artifact.
+- **Attestation**: each image is attested with its own SBOM only.
+- **Dependency-Track**: one project per image, named after the full image name (`<groupId>.<artifactId>`, e.g. `com.inventage.portal.dashboard.dashboard-backend`), under `DEPENDENCY_TRACK_PARENT_UUID`. The repository-named project of the merged mode is no longer updated.
+
+`sbom_sources` maps extra sources to images, one `<image>: <type>:<path>` per line. `<image>` is the full image name or its last segment, `<type>` is currently `npm`. Unknown images, ambiguous names, unsupported types and missing paths fail the build:
+
+```yaml
+sbom:
+  needs: [build]
+  uses: uniport/workflows/.github/workflows/shared-sbom.yml@main
+  with:
+    version: ${{ needs.build.outputs.VERSION }}
+    per_image_sbom: true
+    sbom_sources: |
+      dashboard-frontend: npm:frontend/src/main/web
+```
+
 The Dependency-Track upload needs a self-hosted runner on the internal network; the runner label is configurable via `dtrack_runner` (default: `macduff`). Public repositories point it at a runner group that allows public repositories (e.g. `inventage-ephemeral-linux-amd64`, ideally restricted to this workflow in the runner group settings), or set `upload_to_dependency_track: false` to skip the upload (SBOM generation and attestation still run). The upload job never runs in PR context, so fork code cannot reach the self-hosted runner through this workflow.
 
 Required configuration (attestation and upload are skipped with a notice when the secrets are absent):
