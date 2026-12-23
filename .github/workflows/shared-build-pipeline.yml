@@ -105,6 +105,16 @@ on:
         required: false
         type: string
         default: '^[0-9]+\.[0-9]+\.x$' # X.Y.x maintenance branches
+      sbom_per_image:
+        description: 'One SBOM per image instead of one merged SBOM (attestation and Dependency-Track project per image). sbom_npm_path is ignored; map the npm project to its image in sbom_sources.'
+        required: false
+        type: boolean
+        default: false
+      sbom_sources:
+        description: "Only with sbom_per_image: extra SBOM sources per image, one '<image>: npm:<path>' per line (e.g. 'portal-frontend: npm:frontend/src/main/web')"
+        required: false
+        type: string
+        default: ''
 
       # === Tagging Options ===
       tag_docker:
@@ -217,6 +227,8 @@ jobs:
       version: ${{ needs.maven.outputs.VERSION }}
       npm_path: ${{ inputs.sbom_npm_path }}
       sbom_ref_pattern: ${{ inputs.sbom_ref_pattern }}
+      per_image_sbom: ${{ inputs.sbom_per_image }}
+      sbom_sources: ${{ inputs.sbom_sources }}
     secrets:
       NEXUS3_PW: ${{ secrets.NEXUS3_PW }}
       COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}

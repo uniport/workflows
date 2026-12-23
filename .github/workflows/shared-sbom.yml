@@ -17,6 +17,11 @@
 # Attestation and upload degrade gracefully: when the optional cosign / Dependency-Track
 # secrets are absent, the respective steps are skipped with a notice instead of failing.
 #
+# Per-image mode (per_image_sbom, opt-in): every image gets its own SBOM (image scan plus the
+# sources mapped to it in sbom_sources), is attested with that SBOM only, and is uploaded as
+# its own Dependency-Track project named after the full image name. Off by default, so
+# existing callers keep the merged SBOM and the repository-named Dependency-Track project.
+#
 # Downstream: base actions generate-sbom / upload-sbom-dependency-track.
 
 name: '[Shared] SBOM & Attestation'
@@ -38,6 +43,16 @@ on:
         required: false
         type: string
         default: '^[0-9]+\.[0-9]+\.x$' # X.Y.x maintenance branches
+      per_image_sbom:
+        description: 'One SBOM per image instead of one merged SBOM: each image is attested with its own SBOM and uploaded as its own Dependency-Track project (full image name). npm_path is ignored; map extra sources to images in sbom_sources.'
+        required: false
+        type: boolean
+        default: false
+      sbom_sources:
+        description: "Only with per_image_sbom: extra SBOM sources per image, one '<image>: npm:<path>' per line (<image> = full image name or its last segment, e.g. 'report-frontend')"
+        required: false
+        type: string
+        default: ''
       upload_to_dependency_track:
         description: 'Upload the SBOM to Dependency-Track. Requires a self-hosted runner on the internal network (dtrack is not publicly reachable); set false for repositories that cannot use one. SBOM generation and attestation still run.'
         required: false
@@ -107,6 +122,8 @@ jobs:
           nexus-password: ${{ secrets.NEXUS3_PW }}
           staging-repo-docker: ${{ vars.STAGING_REPO_DOCKER }}
           npm-path: ${{ inputs.npm_path }}
+          per-image: ${{ inputs.per_image_sbom }}
+          sources: ${{ inputs.sbom_sources }}
           cosign-private-key: ${{ secrets.COSIGN_PRIVATE_KEY }}
           cosign-password: ${{ secrets.COSIGN_PASSWORD }}
 
@@ -128,7 +145,8 @@ jobs:
       - name: Download SBOM Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sbom.cyclonedx.json
+          name: ${{ inputs.per_image_sbom && 'sbom-per-image' || 'sbom.cyclonedx.json' }}
+          path: ${{ inputs.per_image_sbom && 'sbom-per-image' || '.' }}
 
       - name: Upload SBOM to Dependency-Track
         uses: uniport/workflows/.github/actions/base/upload-sbom-dependency-track@main
@@ -137,5 +155,7 @@ jobs:
           api-key: ${{ secrets.DEPENDENCY_TRACK_API_KEY }}
           url: ${{ vars.DEPENDENCY_TRACK_URL || 'https://dtrack.inventage.com' }}
           parent-uuid: ${{ vars.DEPENDENCY_TRACK_PARENT_UUID }}
+          # Per-image mode: one project per image (projects.tsv from generate-sbom)
+          manifest: ${{ inputs.per_image_sbom && 'sbom-per-image/projects.tsv' || '' }}
           # Only builds of the default branch mark their DT version as "latest"
           is-latest: ${{ github.ref_name == github.event.repository.default_branch }}

@@ -5,6 +5,12 @@ description: >
   single SBOM, uploads it as the run artifact 'sbom.cyclonedx.json', and attaches it to
   each image via cosign (SBOM + SLSA provenance attestations).
 
+  With per-image 'true', every image gets its own SBOM instead: the syft scan of the image
+  (without per-file entries) plus the extra sources mapped to it in 'sources'. Each image is
+  attested with its own SBOM, and all SBOMs are uploaded as the run artifact 'sbom-per-image'
+  together with 'projects.tsv' (SBOM file, image name) for the Dependency-Track upload.
+  'npm-path' is ignored in this mode; map the npm project to its image in 'sources'.
+
   The Dependency-Track upload lives in the separate 'upload-sbom-dependency-track' action:
   it must run on a self-hosted runner because dtrack.inventage.com is only reachable from
   the internal network, while this action runs fine on GitHub-hosted runners.
@@ -36,7 +42,19 @@ inputs:
     description: Nexus repository ID of the Docker staging repository to search for images
     required: true
   npm-path:
-    description: Path to the npm project directory to include in the SBOM (empty or non-existent = no npm SBOM)
+    description: Path to the npm project directory to include in the SBOM (empty or non-existent = no npm SBOM). Ignored with per-image 'true'.
+    required: false
+    default: ''
+  per-image:
+    description: "'true' = one SBOM per image (image scan plus its 'sources'), attested to that image only; 'false' = one merged SBOM for all images"
+    required: false
+    default: 'false'
+  sources:
+    description: >
+      Only with per-image 'true': extra SBOM sources per image, one '<image>: <type>:<path>' per
+      line. <image> is the full image name or its last segment (e.g. 'report-frontend'),
+      <type> is 'npm' (syft scan of the npm project at <path>). Unknown images, ambiguous
+      names, unsupported types and missing paths fail the step.
     required: false
     default: ''
   cosign-private-key:
@@ -76,7 +94,7 @@ runs:
       id: syft
 
     - name: Generate npm SBOM
-      if: ${{ inputs.npm-path != '' }}
+      if: ${{ inputs.npm-path != '' && inputs.per-image != 'true' }}
       shell: bash
       env:
         SYFT: ${{ steps.syft.outputs.cmd }}
@@ -106,7 +124,15 @@ runs:
         SYFT_REGISTRY_AUTH_PASSWORD: ${{ inputs.nexus-password }}
         REGISTRY: ${{ inputs.registry }}
         VERSION: ${{ inputs.version }}
+        PER_IMAGE: ${{ inputs.per-image }}
       run: |
+        # Per-image SBOMs leave out syft's per-file entries (one CycloneDX 'file' component per
+        # file of every OS package, ~17k for three images). Dependency-Track does not use them
+        # for the analysis, they only bloat the SBOM. The merged mode keeps them unchanged.
+        if [ "$PER_IMAGE" = "true" ]; then
+          export SYFT_FILE_METADATA_SELECTION=none
+        fi
+
         # Scans are ~30 s each and mostly network-bound, so run them concurrently.
         # xargs -P keeps the parallelism bounded and exits non-zero if any scan fails;
         # per-scan output goes to a log file so the step log stays readable.
@@ -130,11 +156,152 @@ runs:
         rm -f images-numbered.txt syft-image-*.log
         exit "$STATUS"
 
+    # Per-image mode: scan the extra sources ('<image>: <type>:<path>') and store them as
+    # sbom-source-<image index>-<n>.cyclonedx.json, where <image index> is the line number of the
+    # image in images.txt, as for sbom-image-<i>.cyclonedx.json. The sources are explicit
+    # configuration, so every mistake fails the step instead of silently dropping a source.
+    - name: Generate per-image source SBOMs
+      if: ${{ inputs.per-image == 'true' && inputs.sources != '' && steps.discover.outputs.count != '0' }}
+      shell: bash
+      env:
+        SYFT: ${{ steps.syft.outputs.cmd }}
+        SOURCES: ${{ inputs.sources }}
+        VERSION: ${{ inputs.version }}
+        SYFT_FILE_METADATA_SELECTION: none # No per-file entries, as for the per-image image scans
+      run: |
+        trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+        grep -v '^[[:space:]]*$' images.txt | nl -ba > images-numbered.txt
+        N=0
+        while IFS= read -r LINE || [ -n "$LINE" ]; do
+          LINE=$(trim "$LINE")
+          [ -z "$LINE" ] && continue
+          if [[ "$LINE" != *:*:* ]]; then
+            echo "::error::Invalid SBOM source '${LINE}', expected '<image>: <type>:<path>'"
+            exit 1
+          fi
+          KEY=$(trim "${LINE%%:*}")
+          SPEC=$(trim "${LINE#*:}")
+          TYPE=$(trim "${SPEC%%:*}")
+          SOURCE_PATH=$(trim "${SPEC#*:}")
+
+          # Match the full image name or its last segment (after the last '.' or '/')
+          MATCHES=$(awk -v key="$KEY" '{ short = $2; sub(/.*[.\/]/, "", short); if ($2 == key || short == key) print $1 "\t" $2 }' images-numbered.txt)
+          case "$(printf '%s' "$MATCHES" | grep -c .)" in
+            0)
+              echo "::error::SBOM source '${LINE}': no image '${KEY}' in this build ($(paste -sd ',' images.txt))"
+              exit 1
+              ;;
+            1) ;;
+            *)
+              echo "::error::SBOM source '${LINE}': '${KEY}' matches several images, use the full image name"
+              exit 1
+              ;;
+          esac
+          IFS=$'\t' read -r INDEX NAME <<< "$MATCHES"
+
+          N=$((N + 1))
+          case "$TYPE" in
+            npm)
+              if [ ! -f "${SOURCE_PATH}/package.json" ]; then
+                echo "::error::SBOM source '${LINE}': no package.json in '${SOURCE_PATH}'"
+                exit 1
+              fi
+              echo "Scanning npm project '${SOURCE_PATH}' for ${NAME}"
+              "$SYFT" scan "dir:${SOURCE_PATH}" \
+                --source-name "${NAME}-npm" --source-version "$VERSION" \
+                -o "cyclonedx-json@1.6=sbom-source-${INDEX}-${N}.cyclonedx.json"
+              ;;
+            *)
+              echo "::error::SBOM source '${LINE}': unsupported type '${TYPE}' (supported: npm)"
+              exit 1
+              ;;
+          esac
+        done <<< "$SOURCES"
+        rm -f images-numbered.txt
+
     - name: Merge SBOMs
       id: merge
       shell: bash
+      env:
+        PER_IMAGE: ${{ inputs.per-image }}
       run: |
         shopt -s nullglob
+
+        install_cyclonedx_cli() {
+          [ -x /tmp/cyclonedx-cli ] && return 0
+          local OS ARCH SHA256
+          case "$(uname -s)" in
+            Darwin) OS=osx ;;
+            *) OS=linux ;;
+          esac
+          case "$(uname -m)" in
+            arm64 | aarch64) ARCH=arm64 ;;
+            *) ARCH=x64 ;;
+          esac
+          # Checksums as recorded by GitHub for the v0.32.0 release assets (shown on the
+          # release page per asset and in the releases API as `digest`); update when bumping
+          # the version.
+          case "${OS}-${ARCH}" in
+            linux-x64) SHA256=454879e6a4a405c8a13bff49b8982adcb0596f3019b26b0811c66e4d7f0783e1 ;;
+            linux-arm64) SHA256=abf0b7c5648a5b127791d691cad41f004aceea27c75bb42c9572fdc9694770cf ;;
+            osx-arm64) SHA256=83be8a9599f1dce1252208bd4d0bb15308eca0546814fb72b48b7246d35e832e ;;
+            *)
+              echo "::error::No cyclonedx-cli checksum pinned for ${OS}-${ARCH}"
+              exit 1
+              ;;
+          esac
+          curl -fsSL "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.32.0/cyclonedx-${OS}-${ARCH}" \
+            -o /tmp/cyclonedx-cli
+          echo "${SHA256}  /tmp/cyclonedx-cli" | shasum -a 256 -c -
+          chmod +x /tmp/cyclonedx-cli
+        }
+
+        # Flat merge; the metadata (name of the described component) comes from the first file
+        merge_sboms() { # <output> <input>...
+          local OUTPUT="$1"
+          shift
+          install_cyclonedx_cli
+          # Invariant globalization: cyclonedx-cli is a .NET binary and would otherwise
+          # require libicu on the runner
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 /tmp/cyclonedx-cli merge \
+            --input-files "$@" \
+            --output-file "$OUTPUT" \
+            --output-format json \
+            --output-version v1_6
+        }
+
+        if [ "$PER_IMAGE" = "true" ]; then
+          if [ ! -s images.txt ]; then
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The build produced no Docker images — no per-image SBOM to generate."
+            exit 0
+          fi
+
+          # One SBOM per image: the image scan first (it names the image in the metadata),
+          # then the sources mapped to it. projects.tsv maps each SBOM file to its image for
+          # the Dependency-Track upload and the attestation.
+          rm -rf sbom-per-image
+          mkdir sbom-per-image
+          : > sbom-per-image/projects.tsv
+          INDEX=0
+          while read -r NAME; do
+            [ -z "$NAME" ] && continue
+            INDEX=$((INDEX + 1))
+            FILE="${NAME//\//_}.cyclonedx.json"
+            FILES=("sbom-image-${INDEX}.cyclonedx.json" sbom-source-"${INDEX}"-*.cyclonedx.json)
+            if [ "${#FILES[@]}" -eq 1 ]; then
+              cp "${FILES[0]}" "sbom-per-image/${FILE}"
+            else
+              echo "Merging ${FILES[*]} for ${NAME}"
+              merge_sboms "sbom-per-image/${FILE}" "${FILES[@]}"
+            fi
+            printf '%s\t%s\n' "$FILE" "$NAME" >> sbom-per-image/projects.tsv
+          done < images.txt
+          echo "generated=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
         FILES=()
         for f in sbom-npm.cyclonedx.json sbom-image-*.cyclonedx.json; do
           [ -f "$f" ] && FILES+=("$f")
@@ -154,41 +321,19 @@ runs:
           exit 0
         fi
 
-        case "$(uname -s)" in
-          Darwin) OS=osx ;;
-          *) OS=linux ;;
-        esac
-        case "$(uname -m)" in
-          arm64 | aarch64) ARCH=arm64 ;;
-          *) ARCH=x64 ;;
-        esac
-        # Checksums as recorded by GitHub for the v0.32.0 release assets (shown on the
-        # release page per asset and in the releases API as `digest`); update when bumping
-        # the version.
-        case "${OS}-${ARCH}" in
-          linux-x64) SHA256=454879e6a4a405c8a13bff49b8982adcb0596f3019b26b0811c66e4d7f0783e1 ;;
-          linux-arm64) SHA256=abf0b7c5648a5b127791d691cad41f004aceea27c75bb42c9572fdc9694770cf ;;
-          osx-arm64) SHA256=83be8a9599f1dce1252208bd4d0bb15308eca0546814fb72b48b7246d35e832e ;;
-          *)
-            echo "::error::No cyclonedx-cli checksum pinned for ${OS}-${ARCH}"
-            exit 1
-            ;;
-        esac
-        curl -fsSL "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.32.0/cyclonedx-${OS}-${ARCH}" \
-          -o /tmp/cyclonedx-cli
-        echo "${SHA256}  /tmp/cyclonedx-cli" | shasum -a 256 -c -
-        chmod +x /tmp/cyclonedx-cli
-        # Invariant globalization: cyclonedx-cli is a .NET binary and would otherwise
-        # require libicu on the runner
-        export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-        /tmp/cyclonedx-cli merge \
-          --input-files "${FILES[@]}" \
-          --output-file sbom.cyclonedx.json \
-          --output-format json \
-          --output-version v1_6
+        merge_sboms sbom.cyclonedx.json "${FILES[@]}"
+
+    - name: Upload per-image SBOMs
+      if: ${{ steps.merge.outputs.generated == 'true' && inputs.per-image == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: sbom-per-image
+        path: sbom-per-image/
+        # See 'Upload merged SBOM'
+        overwrite: true
 
     - name: Upload merged SBOM
-      if: ${{ steps.merge.outputs.generated == 'true' }}
+      if: ${{ steps.merge.outputs.generated == 'true' && inputs.per-image != 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: sbom.cyclonedx.json
@@ -249,6 +394,7 @@ runs:
         REGISTRY: ${{ inputs.registry }}
         VERSION: ${{ inputs.version }}
         ATTEST_PROVENANCE: ${{ inputs.attest-provenance }}
+        PER_IMAGE: ${{ inputs.per-image }}
       run: |
         crane auth login "$REGISTRY" -u "$NEXUS_USER" -p "$NEXUS_PW"
 
@@ -257,10 +403,17 @@ runs:
           DIGEST=$(crane digest "${REGISTRY}/${NAME}:${VERSION}")
           IMAGE="${REGISTRY}/${NAME}@${DIGEST}"
 
-          echo "Attesting SBOM for ${IMAGE}"
+          # Per-image mode: each image is attested with its own SBOM only
+          if [ "$PER_IMAGE" = "true" ]; then
+            SBOM="sbom-per-image/${NAME//\//_}.cyclonedx.json"
+          else
+            SBOM=sbom.cyclonedx.json
+          fi
+
+          echo "Attesting SBOM ${SBOM} for ${IMAGE}"
           cosign attest --key env://COSIGN_PRIVATE_KEY \
             --use-signing-config=false --new-bundle-format=false --tlog-upload=false \
-            --predicate sbom.cyclonedx.json --type cyclonedx "$IMAGE"
+            --predicate "$SBOM" --type cyclonedx "$IMAGE"
 
           if [ "$ATTEST_PROVENANCE" = "true" ]; then
             echo "Attesting SLSA provenance for ${IMAGE}"
@@ -275,6 +428,7 @@ runs:
       env:
         VERSION: ${{ inputs.version }}
         HAS_COSIGN: ${{ inputs.cosign-private-key != '' }}
+        PER_IMAGE: ${{ inputs.per-image }}
       run: |
         {
           echo "## SBOM"
@@ -282,5 +436,11 @@ runs:
           echo "|------|-------|"
           echo "| Images | $(paste -sd ', ' images.txt || true) |"
           echo "| Version | \`${VERSION}\` |"
+          echo "| Mode | $([ "$PER_IMAGE" = "true" ] && echo 'one SBOM per image' || echo 'one merged SBOM') |"
           echo "| Attested | $([ -s images.txt ] && echo "${HAS_COSIGN}" || echo 'false (no images)') |"
+          if [ "$PER_IMAGE" = "true" ] && [ -f sbom-per-image/projects.tsv ]; then
+            while IFS=$'\t' read -r FILE NAME; do
+              echo "| \`${NAME}\` | $(jq '[.components[]? | select(.type != "file")] | length' "sbom-per-image/${FILE}") components |"
+            done < sbom-per-image/projects.tsv
+          fi
         } >> "$GITHUB_STEP_SUMMARY"
