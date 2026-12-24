@@ -64,4 +64,5 @@ jobs:
 
           curl --fail-with-body --silent --show-error -X POST \
             --user "${{ env.NEXUS3_USER }}:${{ secrets.NEXUS3_PW }}" \
-            "${{ env.NEXUS3_URL }}/service/rest/v1/staging/move/${TARGET_REPOSITORY}?tag=\"${TAG}\""
+            --get --data-urlencode "tag=\"${TAG}\"" \
+            "${{ env.NEXUS3_URL }}/service/rest/v1/staging/move/${TARGET_REPOSITORY}"
