@@ -22,6 +22,7 @@ jobs:
       # https://help.sonatype.com/en/tagging.html
       - name: Search Components with Nexus Tag
         run: |
-          curl -fSs -X GET \
+          curl --fail-with-body -Ss \
           -u '${{ env.NEXUS3_USER }}:${{ secrets.NEXUS3_PW }}' \
-          '${{ env.NEXUS3_URL }}/service/rest/v1/search?tag="${{ inputs.tag }}"'
+          --get --data-urlencode 'tag="${{ inputs.tag }}"' \
+          '${{ env.NEXUS3_URL }}/service/rest/v1/search'

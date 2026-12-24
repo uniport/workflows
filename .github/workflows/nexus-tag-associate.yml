@@ -51,6 +51,10 @@ jobs:
       # https://help.sonatype.com/en/tagging.html
       - name: Associate Components with Nexus Tag
         run: |
-          curl -fSs -X POST \
+          # Nexus rejects unencoded quotes in the query string with 400, so let curl encode the parameters.
+          curl --fail-with-body -Ss -X POST \
           -u '${{ env.NEXUS3_USER }}:${{ secrets.NEXUS3_PW }}' \
-          '${{ env.NEXUS3_URL }}/service/rest/v1/tags/associate/${{ inputs.tag_name }}?repository=${{ inputs.repo_id }}&version=${{ inputs.version }}'
+          --get \
+          --data-urlencode 'repository=${{ inputs.repo_id }}' \
+          --data-urlencode 'version=${{ inputs.version }}' \
+          '${{ env.NEXUS3_URL }}/service/rest/v1/tags/associate/${{ inputs.tag_name }}'
